@@ -48,6 +48,7 @@
 									<listOptionValue builtIn="false" value="&quot;C:\Users\echis\STM32CubeIDE\workspace_2.2.0\STM32 COURS3\CMSIS\Include&quot;"/>
 									<listOptionValue builtIn="false" value="&quot;C:\Users\echis\stm32-dma-spi-blackbox\stm32-dma-spi-blackbox-firmware\core&quot;"/>
 									<listOptionValue builtIn="false" value="&quot;C:\Users\echis\stm32-dma-spi-blackbox\stm32-dma-spi-blackbox-firmware\drivers\mcu&quot;"/>
+									<listOptionValue builtIn="false" value="&quot;C:\Users\echis\stm32-dma-spi-blackbox\stm32-dma-spi-blackbox-firmware\tests&quot;"/>
 								</option>
 								<inputType id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c.1568259222" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c"/>
 							</tool>
@@ -175,5 +176,12 @@
 			<autodiscovery enabled="false" problemReportingEnabled="true" selectedProfileId=""/>
 		</scannerConfigBuildInfo>
 	</storageModule>
-	<storageModule moduleId="refreshScope"/>
+	<storageModule moduleId="refreshScope" versionNumber="2">
+		<configuration configurationName="Debug">
+			<resource resourceType="PROJECT" workspacePath="/stm32-dma-spi-blackbox-firmware"/>
+		</configuration>
+		<configuration configurationName="Release">
+			<resource resourceType="PROJECT" workspacePath="/stm32-dma-spi-blackbox-firmware"/>
+		</configuration>
+	</storageModule>
 </cproject>

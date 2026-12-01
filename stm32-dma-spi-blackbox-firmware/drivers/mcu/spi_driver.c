@@ -1,6 +1,11 @@
 #include "spi_driver.h"
 #include "dma.h"
 
+/** @brief Spin-count limit for the blocking SPI_TX / SPI_RX waits. Must exceed the longest frame time at the slowest baud. */
+#ifndef SPI_TIMEOUT
+#define SPI_TIMEOUT 100000U
+#endif
+
 /**
  * @brief  Enables the peripheral clock for the given SPI instance.
  * @param  pSPIx: Base address of the SPI peripheral (SPI1..SPI5).
@@ -90,16 +95,22 @@ void SPI_Init(SPI_Handle_t *SPI_Handler){
 }
 
 /**
- * @brief  Blocking transmit. Waits for TXE before each write.
+ * @brief  Blocking transmit. Waits for TXE before each write, with a spin limit.
  * @param  pSPIx:     Base address of the SPI peripheral.
  * @param  pTxBuffer: Pointer to the data to send.
  * @param  len:       Number of bytes to send (must be even in 16-bit frame mode).
- * @retval None
+ * @retval SPI_OK  All bytes were written.
+ * @retval SPI_ERR TXE did not become set within SPI_SPIN_LIMIT iterations.
  */
-void SPI_TX(SPI_TypeDef *pSPIx, uint8_t *pTxBuffer, uint32_t len){
+uint8_t SPI_TX(SPI_TypeDef *pSPIx, uint8_t *pTxBuffer, uint32_t len){
 	while(len>0){
-		while(!(pSPIx->SR & SPI_TXE)){};
-		if(pSPIx->CR1 & (1U<<11)){   // FIX: was (1U<<7), which is LSBFIRST; DFF is bit 11
+		uint32_t timeout = SPI_TIMEOUT;
+		while(!(pSPIx->SR & SPI_TXE)){
+			if(--timeout == 0){
+				return SPI_TIMEOUT;
+			}
+		}
+		if(pSPIx->CR1 & (1U<<11)){
 			pSPIx->DR = *(uint16_t*)pTxBuffer;
 			len-=2;
 			pTxBuffer+=2;
@@ -110,18 +121,25 @@ void SPI_TX(SPI_TypeDef *pSPIx, uint8_t *pTxBuffer, uint32_t len){
 			pTxBuffer+=1;
 		}
 	}
+	return SPI_OK;
 }
 
 /**
- * @brief  Blocking receive. Waits for RXNE before each read.
+ * @brief  Blocking receive. Waits for RXNE before each read, with a spin limit.
  * @param  pSPIx:     Base address of the SPI peripheral.
  * @param  pRxBuffer: Pointer to the buffer that receives the data.
  * @param  len:       Number of bytes to read (must be even in 16-bit frame mode).
- * @retval None
+ * @retval SPI_OK  All bytes were read.
+ * @retval SPI_ERR RXNE did not become set within SPI_SPIN_LIMIT iterations.
  */
-void SPI_RX(SPI_TypeDef* pSPIx,uint8_t *pRxBuffer,uint32_t len){
+uint8_t SPI_RX(SPI_TypeDef* pSPIx,uint8_t *pRxBuffer,uint32_t len){
 	while(len>0){
-		while(!((pSPIx->SR)&(1U<<0))){};
+		uint32_t spin = SPI_TIMEOUT;
+		while(!((pSPIx->SR)&(1U<<0))){
+			if(--spin == 0){
+				return SPI_ERR;
+			}
+		}
 		if(pSPIx->CR1 & (1U<<11)){
 			*((uint16_t*)pRxBuffer)=pSPIx->DR ;
 			len-=2;
@@ -133,6 +151,7 @@ void SPI_RX(SPI_TypeDef* pSPIx,uint8_t *pRxBuffer,uint32_t len){
 			pRxBuffer+=1;
 		}
 	}
+	return SPI_OK;
 }
 
 /**
@@ -226,6 +245,16 @@ void SPI_TX_IT_ISR(SPI_Handle_t *pSPIHandle) {
     }
 }
 
+/**
+ * @brief  Starts a DMA transmit over SPI and enables the SPI TX DMA request (TXDMAEN).
+ * @param  DMA_Handler: Pointer to the TX DMA handle.
+ * @param  pSPIHandle:  Pointer to the SPI handle.
+ * @param  tx_buffer:   Pointer to the data to send. Must stay valid until the transfer ends.
+ * @param  len:         Number of bytes to send (must be even in 16-bit frame mode).
+ * @retval SPI_OK   Transfer started.
+ * @retval SPI_BUSY A previous transmit is still in progress, or dma_transmit() refused to start.
+ *                  TxState is left at SPI_READY in the second case.
+ */
 uint8_t SPI_TX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* tx_buffer,uint8_t len){
 	if(pSPIHandle->TxState == SPI_BUSY){
 		return SPI_BUSY;
@@ -242,25 +271,73 @@ uint8_t SPI_TX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* t
 	return SPI_OK;
 }
 
-void SPI_TX_DMA_ISR(DMA_Handle_t* DMA_Handler, SPI_Handle_t* pSPIHandle){
+/**
+ * @brief  Tears down an SPI+DMA transfer on both streams and resets the SPI handle.
+ * @details Disables the SPI TX/RX DMA requests (CR2 bits 1 and 0), aborts both DMA
+ *          streams, zeroes the lengths and sets both states to SPI_READY. Safe to call
+ *          when a stream is already stopped. Does not touch chip select, since the SPI
+ *          layer does not know which pin it is.
+ * @param  pSPIHandle: Pointer to the SPI handle.
+ * @param  tx:         Pointer to the TX DMA handle, or NULL to skip it.
+ * @param  rx:         Pointer to the RX DMA handle, or NULL to skip it.
+ * @retval SPI_OK  Both streams stopped.
+ * @retval SPI_ERR A stream did not clear its EN bit within the spin limit.
+ */
+uint8_t SPI_DMA_Abort(SPI_Handle_t* pSPIHandle, DMA_Handle_t* tx, DMA_Handle_t* rx){
+	uint8_t ok = 1;
+
+	pSPIHandle->pSPIx->CR2 &= ~((1U << 0) | (1U << 1));
+	if(tx != NULL){ ok &= dma_abort(tx); }
+	if(rx != NULL){ ok &= dma_abort(rx); }
+
+	pSPIHandle->TxLen = 0;
+	pSPIHandle->RxLen = 0;
+	pSPIHandle->TxState = SPI_READY;
+	pSPIHandle->RxState = SPI_READY;
+	return ok ? SPI_OK : SPI_ERR;
+}
+
+/**
+ * @brief  TX DMA stream interrupt body. Call from the TX stream's IRQ handler.
+ *         On a DMA transfer or direct-mode error both streams and the SPI handle are
+ *         torn down via SPI_DMA_Abort(). On a normal one-shot completion it disables
+ *         TXDMAEN and releases TxState.
+ * @param  DMA_Handler: Pointer to the TX DMA handle.
+ * @param  rx_peer:     Pointer to the RX DMA handle of the same SPI, or NULL if there is none.
+ * @param  pSPIHandle:  Pointer to the SPI handle.
+ * @retval None
+ */
+void SPI_TX_DMA_ISR(DMA_Handle_t* DMA_Handler, DMA_Handle_t* rx_peer, SPI_Handle_t* pSPIHandle){
 	uint8_t flags = dma_irq_handler(DMA_Handler);
 	if(!flags){
 		return;
 	}
 
 	if(flags & (DMA_FLAG_TE | DMA_FLAG_DME)){
-		pSPIHandle->pSPIx->CR2 &= ~(1U << 1);
-		pSPIHandle->TxLen = 0;
-		pSPIHandle->TxState = SPI_READY;
+		SPI_DMA_Abort(pSPIHandle, DMA_Handler, rx_peer);
 		return;
 	}
 
-	if(flags & DMA_FLAG_TC && !(DMA_Handler->DMA_Config.circular_mode)){
+	if((flags & DMA_FLAG_TC) && !(DMA_Handler->DMA_Config.circular_mode)){
 		pSPIHandle->pSPIx->CR2 &= ~(1U << 1);
 		pSPIHandle->TxLen = 0;
+		pSPIHandle->TxState = SPI_READY;
 	}
 }
 
+/**
+ * @brief  Starts a DMA receive over SPI and enables the SPI RX DMA request (RXDMAEN).
+ * @details Flushes any stale byte from DR (and clears a pending overrun) before arming
+ *          the stream, so a leftover byte cannot shift the received frame by one.
+ * @param  DMA_Handler:  Pointer to the RX DMA handle.
+ * @param  pSPIHandle:   Pointer to the SPI handle.
+ * @param  rx_buffer:    Pointer to the receive buffer (memory 0).
+ * @param  rx_buffer_1:  Pointer to the second buffer for double-buffer mode, or NULL.
+ * @param  len:          Number of bytes to receive (must be even in 16-bit frame mode).
+ * @retval SPI_OK   Transfer started.
+ * @retval SPI_BUSY A previous receive is still in progress.
+ * @retval SPI_ERR  dma_transmit() refused to start. RxState is left at SPI_READY.
+ */
 uint8_t SPI_RX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* rx_buffer,uint8_t* rx_buffer_1,uint8_t len){
 	if(pSPIHandle->RxState == SPI_BUSY){
 			return SPI_BUSY;
@@ -269,6 +346,10 @@ uint8_t SPI_RX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* r
 	pSPIHandle->RxState = SPI_BUSY;
 	pSPIHandle->RxLen = len;
 	pSPIHandle->pRxBuffer_1 = rx_buffer_1;
+
+	(void)pSPIHandle->pSPIx->DR;
+	(void)pSPIHandle->pSPIx->SR;
+
 	uint16_t items = (pSPIHandle->pSPIx->CR1 & (1U << 11)) ? (len / 2) : len;
 	if(dma_transmit(DMA_Handler,items,(const void*)&pSPIHandle->pSPIx->DR,pSPIHandle->pRxBuffer,pSPIHandle->pRxBuffer_1) != DMA_OK){
 		pSPIHandle->RxState = SPI_READY;
@@ -278,4 +359,30 @@ uint8_t SPI_RX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* r
 	return SPI_OK;
 }
 
+/**
+ * @brief  RX DMA stream interrupt body. Call from the RX stream's IRQ handler.
+ *         On a DMA transfer or direct-mode error both streams and the SPI handle are
+ *         torn down via SPI_DMA_Abort(). On a normal one-shot completion it disables
+ *         RXDMAEN and releases RxState.
+ * @param  DMA_Handler: Pointer to the RX DMA handle.
+ * @param  tx_peer:     Pointer to the TX DMA handle of the same SPI, or NULL if there is none.
+ * @param  pSPIHandle:  Pointer to the SPI handle.
+ * @retval None
+ */
+void SPI_RX_DMA_ISR(DMA_Handle_t* DMA_Handler, DMA_Handle_t* tx_peer, SPI_Handle_t* pSPIHandle){
+	uint8_t flags = dma_irq_handler(DMA_Handler);
+	if(!flags){
+		return;
+	}
 
+	if(flags & (DMA_FLAG_TE | DMA_FLAG_DME)){
+		SPI_DMA_Abort(pSPIHandle, tx_peer, DMA_Handler);
+		return;
+	}
+
+	if((flags & DMA_FLAG_TC) && !(DMA_Handler->DMA_Config.circular_mode)){
+		pSPIHandle->pSPIx->CR2 &= ~(1U << 0);
+		pSPIHandle->RxLen = 0;
+		pSPIHandle->RxState = SPI_READY;
+	}
+}

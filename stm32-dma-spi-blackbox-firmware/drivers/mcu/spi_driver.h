@@ -12,6 +12,7 @@
 
 #include<stdint.h>
 #include "ring_buffer.h"
+#include "dma.h"
 
 
 //frame)format settings
@@ -68,6 +69,7 @@
 #define SPI_BUSY 0U
 #define SPI_OK	2U
 #define SPI_ERR 3U
+#define SPI_TIMEOUT 5U
 
 typedef struct{
 	uint8_t DFF;
@@ -96,10 +98,18 @@ typedef struct{
 void  SPI_PeriClockControl(SPI_TypeDef  *pSPIx,uint8_t state);
 void SPI_Init(SPI_Handle_t 	*SPI_Handler);
 void SPI_DeInit(SPI_TypeDef *pSPIx );
-void SPI_TX(SPI_TypeDef  *pSPIx,uint8_t  *pTxBuffer,uint32_t len);
-void SPI_RX(SPI_TypeDef  *pSPIx,uint8_t *pRxBuffer,uint32_t len);
+uint8_t SPI_TX(SPI_TypeDef  *pSPIx,uint8_t  *pTxBuffer,uint32_t len);
+uint8_t SPI_RX(SPI_TypeDef  *pSPIx,uint8_t *pRxBuffer,uint32_t len);
 void SPI_IRQConfig(SPI_TypeDef *pSPIx,uint8_t IRQNumber,uint8_t PriorityNumber,uint8_t state);
+void SPI_RX_IT(SPI_Handle_t *pSPIHandle) ;
+uint8_t SPI_TX_IT(SPI_Handle_t* pSPIHandle,uint8_t* tx_buffer,uint8_t len);
+void SPI_TX_IT_ISR(SPI_Handle_t *pSPIHandle);
+void SPI_TX_DMA_ISR(DMA_Handle_t* DMA_Handler, DMA_Handle_t* rx_peer, SPI_Handle_t* pSPIHandle);
 void SPI_IRQHandler(uint8_t PinNumber);
+uint8_t SPI_TX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* tx_buffer,uint8_t len);
+uint8_t SPI_DMA_Abort(SPI_Handle_t* pSPIHandle, DMA_Handle_t* tx, DMA_Handle_t* rx);
+uint8_t SPI_RX_DMA(DMA_Handle_t* DMA_Handler,SPI_Handle_t* pSPIHandle,uint8_t* rx_buffer,uint8_t* rx_buffer_1,uint8_t len);
+void SPI_RX_DMA_ISR(DMA_Handle_t* DMA_Handler, DMA_Handle_t* tx_peer, SPI_Handle_t* pSPIHandle);
 //uint8_t read_buffer(Ring_buffer*pBuffer,uint8_t *data);
 //uint8_t write_buffer(SPI_Circular_Buffer *pBuffer,uint8_t *data);
 #endif /* SPI_DRIVER_H_ */

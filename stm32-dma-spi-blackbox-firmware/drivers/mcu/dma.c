@@ -370,7 +370,6 @@ uint8_t dma_irq_handler(DMA_Handle_t* DMA_Handler) {
 
 
 
-
 /**
  * @brief  Returns and clears the latched error flags.
  * @param  DMA_Handler: Pointer to the DMA handle.

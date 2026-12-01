@@ -2,6 +2,7 @@
 #define DEVICES_MPU_DRIVER_H_
 #include "log_packet.h"
 #include "spi_driver.h"
+#include "dma.h"
 
 //MPU Settings Register Map
 typedef enum {
@@ -123,6 +124,9 @@ typedef enum {
 #define MPU_INTST_FIFO_OVERFLOW_Msk      (1U << 4)
 #define MPU_INTST_WOM_INT_Msk            (1U << 6)
 
+#define MPU_CONFIG_FIFO_MODE_Pos         6U
+#define MPU_ACCEL2_FCHOICE_B_Pos         3U
+
 //Config Structure
 typedef struct {
 	uint8_t dlpf_cfg;
@@ -163,11 +167,12 @@ typedef struct {
 
 //Driver Functions
 uint16_t compute_DC_bias(void);//Gyroscope Offset Registers
-uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX,)
+uint8_t mpu_read_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,MPU_General_Reg reg,uint8_t* reg_val);
 uint8_t mpu_config(MPU_Config_t* config);
 uint8_t mpu_wom_mode(void);
 uint8_t mpu_read_data(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, ring_buffer* buffer);
 uint8_t mpu_signal_reset(void);
 uint8_t mpu_reset(void);
 uint8_t mpu_who_am_i(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
+uint8_t mpu_modify(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
 #endif /* DEVICES_MPU_DRIVER_H_ */
