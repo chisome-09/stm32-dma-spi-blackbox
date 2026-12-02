@@ -164,6 +164,54 @@ uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handl
     return 1;
 }
 
+uint16_t compute_total_bias(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, int32_t* sum){
+	static uint8_t tx_buf[7] = {
+		MPU_GYRO_XOUT_H | 0x80,
+		0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+	static uint8_t rx_buf[7] = {0};
+
+	MPU_CS_LOW();
+
+	if (SPI_RX_DMA(pDMA_RX, pSPIHandle, rx_buf, NULL, 7) != SPI_OK) {
+	     MPU_CS_HIGH();
+	     return 0;
+	 }
+
+	 if (SPI_TX_DMA(pDMA_TX, pSPIHandle, tx_buf, 7) != SPI_OK) {
+	     MPU_CS_HIGH();
+	     return 0;
+	 }
+
+	 while (dma_take_event(pDMA_TX, DMA_FLAG_TC) != DMA_FLAG_TC);
+	 while (dma_take_event(pDMA_RX, DMA_FLAG_TC) != DMA_FLAG_TC);
+	 while (pSPIHandle->pSPIx->SR & (1U << 7));
+
+	 MPU_CS_HIGH();
+	 for (int i = 0; i < 3; i++) {
+		int16_t v = (int16_t)((rx_buf[1 + 2*i] << 8) | rx_buf[2 + 2*i]);
+		sum[i] += v;
+	 }
+
+	 return 1;
+}
+
+uint16_t compute_DC_bias(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,uint8_t* offset){
+	int32_t total_DC[3] ={0};
+	const int number_of_readings = 2000;
+	for(int i = 0;i<no_of_readings;i++){
+		if(!compute_total_bias(pSPIHandle,pDMA_TX,pDMA_RX,total_DC)){
+			return 0;
+		}
+		//Should probably add a delay here
+	}
+	int16_t x_offset = -total_DC[1]/number_of_readings;
+	offset[1] = (uint8_t)((uint16_t)x_offset>>8);
+	offset[2] = (uint8_t)((uint16_t)x_offset & 0xFFU);
+
+	//Do others
+
+
+}
 /**
  * @brief Configures the MPU inertial measurement unit registers over SPI using DMA.
  *
@@ -263,3 +311,4 @@ uint8_t mpu_modify_reg(SPI_Handle_t *pSPIHandle, DMA_Handle_t *pDMA_TX, DMA_Hand
 
     return mpu_write_reg(pSPIHandle, pDMA_TX, pDMA_RX, reg, reg_val);
 }
+

@@ -168,7 +168,7 @@ typedef struct {
 //Driver Functions
 uint16_t compute_DC_bias(void);//Gyroscope Offset Registers
 uint8_t mpu_read_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,MPU_General_Reg reg,uint8_t* reg_val);
-uint8_t mpu_config(MPU_Config_t* config);
+uint8_t mpu_config(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, const MPU_Config_t* config);
 uint8_t mpu_wom_mode(void);
 uint8_t mpu_read_data(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, ring_buffer* buffer);
 uint8_t mpu_signal_reset(void);
