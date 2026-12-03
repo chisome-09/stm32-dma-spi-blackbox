@@ -1,5 +1,6 @@
 #ifndef DEVICES_MPU_DRIVER_H_
 #define DEVICES_MPU_DRIVER_H_
+#include <stdint.h>
 #include "log_packet.h"
 #include "spi_driver.h"
 #include "dma.h"
@@ -22,7 +23,12 @@ typedef enum {
 	MPU_INT_PIN_CFG = 0X37,
 	MPU_INT_ENABLE = 0x38,
 	MPU_INT_STATUS = 0x3A,
-	MPU_ACCEL_XOUT_H = 0x3B
+	MPU_ACCEL_XOUT_H = 0x3B,
+	MPU_GYRO_XOUT_H=0x43,
+	MPU_X_OFFS_USR = 0x13,
+	MPU_XA_OFFSET_H = 0x77,
+	MPU_YA_OFFSET_H = 0x7A,
+	MPU_ZA_OFFSET_H = 0x7D
 } MPU_General_Reg;
 
 
@@ -166,13 +172,16 @@ typedef struct {
 
 
 //Driver Functions
-uint16_t compute_DC_bias(void);//Gyroscope Offset Registers
+void delay_ms(uint32_t ms);
+uint8_t compute_total_bias(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, int32_t* sum);
+uint8_t compute_DC_bias(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, uint8_t* offset, uint16_t accel_fs_g, int16_t* accel_offset);
 uint8_t mpu_read_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,MPU_General_Reg reg,uint8_t* reg_val);
+uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, const uint8_t reg, const uint8_t value);
 uint8_t mpu_config(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, const MPU_Config_t* config);
 uint8_t mpu_wom_mode(void);
 uint8_t mpu_read_data(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, ring_buffer* buffer);
 uint8_t mpu_signal_reset(void);
 uint8_t mpu_reset(void);
 uint8_t mpu_who_am_i(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
-uint8_t mpu_modify(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
+uint8_t mpu_modify_reg(SPI_Handle_t *pSPIHandle, DMA_Handle_t *pDMA_TX, DMA_Handle_t *pDMA_RX, MPU_General_Reg reg, uint8_t mask, uint8_t position, uint8_t value);
 #endif /* DEVICES_MPU_DRIVER_H_ */
