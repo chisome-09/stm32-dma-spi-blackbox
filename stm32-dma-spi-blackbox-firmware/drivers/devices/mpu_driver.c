@@ -1,19 +1,63 @@
 #include "mpu_driver.h"
 
+/** @brief Spin-count limit for each blocking wait (DMA TC, SPI BSY). Must exceed the longest transfer time. */
+#ifndef MPU_TIMEOUT
+#define MPU_TIMEOUT 100000U
+#endif
+
 #define MPU_TRY_WRITE(reg, val) \
     do { if (!mpu_write_reg(pSPIHandle, pDMA_TX, pDMA_RX, (reg), (val))) { return 0; } } while (0)
+
+/**
+ * @brief  Waits for a blocking transfer to finish: TX TC (optional), RX TC, then SPI BSY clear.
+ * @details Each wait has its own MPU_TIMEOUT spin limit. On timeout both DMA streams are
+ *          aborted and chip select is released.
+ * @param  pSPIHandle Pointer to the SPI peripheral handle structure.
+ * @param  pDMA_TX    Pointer to the TX DMA stream handle structure.
+ * @param  pDMA_RX    Pointer to the RX DMA stream handle structure.
+ * @param  wait_tx    Nonzero to also wait for the TX stream's TC event.
+ * @retval 1 Transfer finished.
+ * @retval 0 A wait timed out; the transfer was torn down and CS is high.
+ */
+static uint8_t mpu_wait_done(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, uint8_t wait_tx)
+{
+    uint32_t timeout;
+
+    if (wait_tx) {
+        timeout = MPU_TIMEOUT;
+        while (dma_take_event(pDMA_TX, DMA_FLAG_TC) != DMA_FLAG_TC) {
+            if (--timeout == 0) { goto fail; }
+        }
+    }
+    timeout = MPU_TIMEOUT;
+    while (dma_take_event(pDMA_RX, DMA_FLAG_TC) != DMA_FLAG_TC) {
+        if (--timeout == 0) { goto fail; }
+    }
+    timeout = MPU_TIMEOUT;
+    while (pSPIHandle->pSPIx->SR & (1U << 7)) {
+        if (--timeout == 0) { goto fail; }
+    }
+    return 1;
+
+fail:
+    SPI_DMA_Abort(pSPIHandle, pDMA_TX, pDMA_RX);
+    MPU_CS_HIGH();
+    return 0;
+}
 
 /**
  * @brief  Initiates and completes a non-blocking DMA burst read of MPU6500 sensor registers.
  * @note   Designed to be polled repeatedly inside the main loop. Starts a 15-byte SPI DMA
  *         transfer (1 address byte + 14 sensor bytes) when both DMA streams are idle, and
  *         pushes the 14 received data bytes into the ring buffer upon RX transfer completion.
+ *         If the SPI BSY flag does not clear within MPU_TIMEOUT spins after completion, the
+ *         transfer is aborted, CS is released and the next call starts a fresh burst.
  * @param  pSPIHandle Pointer to the SPI peripheral handle structure.
  * @param  pDMA_TX    Pointer to the TX DMA stream handle structure.
  * @param  pDMA_RX    Pointer to the RX DMA stream handle structure.
  * @param  buffer     Pointer to the destination ring buffer for the 14 sensor bytes.
  * @retval uint8_t    1 if a 14-byte burst read completed and was written to @p buffer;
- *                    0 if the transfer is still in progress or failed to start.
+ *                    0 if the transfer is still in progress, failed to start or timed out.
  */
 uint8_t mpu_read_data(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, ring_buffer* buffer)
 {
@@ -45,7 +89,15 @@ uint8_t mpu_read_data(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handl
     if (dma_take_event(pDMA_RX, DMA_FLAG_TC) == DMA_FLAG_TC) {
         dma_take_event(pDMA_TX, DMA_FLAG_TC);
 
-        while (pSPIHandle->pSPIx->SR & (1U << 7));
+        uint32_t timeout = MPU_TIMEOUT;
+        while (pSPIHandle->pSPIx->SR & (1U << 7)) {
+            if (--timeout == 0) {
+                SPI_DMA_Abort(pSPIHandle, pDMA_TX, pDMA_RX);
+                MPU_CS_HIGH();
+                busy = 0;
+                return 0;
+            }
+        }
         MPU_CS_HIGH();
 
         for (uint8_t i = 1; i < 15; i++) {
@@ -77,10 +129,10 @@ uint8_t mpu_read_data(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handl
  * @param[out] reg_val     Pointer that receives the register value (rx_buf[1]).
  *
  * @retval 1  Success, @p reg_val was written.
- * @retval 0  A DMA/SPI setup call failed; @p reg_val is unchanged.
+ * @retval 0  A DMA/SPI setup call failed or a wait timed out; @p reg_val is unchanged.
  *
  * @note  Blocking: busy-waits on the DMA transfer-complete events and the
- *        SPI BSY flag (SR bit 7). There is no timeout.
+ *        SPI BSY flag (SR bit 7), each limited to MPU_TIMEOUT spins.
  * @note  CS is controlled via MPU_CS_LOW() / MPU_CS_HIGH().
  */
 uint8_t mpu_read_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, MPU_General_Reg reg, uint8_t* reg_val)
@@ -105,9 +157,9 @@ uint8_t mpu_read_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle
         return 0;
     }
 
-    while (dma_take_event(pDMA_TX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (dma_take_event(pDMA_RX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (pSPIHandle->pSPIx->SR & (1U << 7));
+    if (!mpu_wait_done(pSPIHandle, pDMA_TX, pDMA_RX, 1)) {
+        return 0;
+    }
 
     MPU_CS_HIGH();
 
@@ -124,7 +176,7 @@ uint8_t mpu_read_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle
  * @param  pDMA_TX    Pointer to the TX DMA stream handle structure.
  * @param  pDMA_RX    Pointer to the RX DMA stream handle structure.
  * @retval uint8_t    Device ID read from the WHO_AM_I register (expected 0x70 for MPU6500),
- *                    or 0 if the DMA transfer failed to start.
+ *                    or 0 if the DMA transfer failed to start or timed out.
  */
 uint8_t mpu_who_am_i(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX)
 {
@@ -142,7 +194,7 @@ uint8_t mpu_who_am_i(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle
  * @param  pDMA_RX    Pointer to the RX DMA stream handle structure.
  * @param  reg        Target register address (bit 7 is masked off).
  * @param  value      Data byte to write into the register.
- * @retval uint8_t    1 on success, 0 if parameters are invalid or DMA failed to start.
+ * @retval uint8_t    1 on success, 0 if parameters are invalid, DMA failed to start or a wait timed out.
  */
 uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, const uint8_t reg, const uint8_t value)
 {
@@ -166,9 +218,9 @@ uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handl
         return 0;
     }
 
-    while (dma_take_event(pDMA_TX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (dma_take_event(pDMA_RX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (pSPIHandle->pSPIx->SR & (1U << 7));
+    if (!mpu_wait_done(pSPIHandle, pDMA_TX, pDMA_RX, 1)) {
+        return 0;
+    }
 
     MPU_CS_HIGH();
     return 1;
@@ -183,8 +235,8 @@ uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handl
  * @param  pDMA_TX    Pointer to the TX DMA stream handle structure.
  * @param  pDMA_RX    Pointer to the RX DMA stream handle structure.
  * @param  sum        Array of 6 accumulators: ax, ay, az, gx, gy, gz. Must be zeroed by the caller.
- * @retval uint8_t    1 on success, 0 if @p sum is NULL or a DMA/SPI setup call failed.
- * @note   Blocking, no timeout. Uses static buffers, so it is not reentrant.
+ * @retval uint8_t    1 on success, 0 if @p sum is NULL, a DMA/SPI setup call failed or a wait timed out.
+ * @note   Blocking, each wait limited to MPU_TIMEOUT spins. Uses static buffers, so it is not reentrant.
  */
 uint8_t compute_total_bias(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX, int32_t* sum)
 {
@@ -208,8 +260,9 @@ uint8_t compute_total_bias(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
         return 0;
     }
 
-    while (dma_take_event(pDMA_RX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (pSPIHandle->pSPIx->SR & (1U << 7));
+    if (!mpu_wait_done(pSPIHandle, pDMA_TX, pDMA_RX, 0)) {
+        return 0;
+    }
 
     MPU_CS_HIGH();
 
@@ -358,7 +411,8 @@ static uint8_t mpu_clear_offsets(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX
  *                           the desired sensor configuration parameters.
  *
  * @retval 1  Configuration, calibration and offset writes completed successfully.
- * @retval 0  @p config is NULL, or a register write, calibration or offset write failed.
+ * @retval 0  @p config is NULL, or a register write, calibration or offset write failed
+ *            or timed out.
  *
  * @note The board must be stationary and flat with Z up during the roughly 2 s calibration.
  * @note Ensure @p pSPIHandle, @p pDMA_TX and @p pDMA_RX are initialized prior to calling
@@ -436,9 +490,9 @@ uint8_t mpu_config(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t
         return 0;
     }
 
-    while (dma_take_event(pDMA_TX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (dma_take_event(pDMA_RX, DMA_FLAG_TC) != DMA_FLAG_TC);
-    while (pSPIHandle->pSPIx->SR & (1U << 7));
+    if (!mpu_wait_done(pSPIHandle, pDMA_TX, pDMA_RX, 1)) {
+        return 0;
+    }
 
     MPU_CS_HIGH();
 
