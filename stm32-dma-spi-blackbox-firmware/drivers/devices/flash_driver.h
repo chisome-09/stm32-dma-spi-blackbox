@@ -45,8 +45,19 @@ typedef enum {
 
 #define
 uint8_t flash_write(void);//takes in page program
-uint8_t flash_validate(void);//read id
-uint32_t
+uint8_t flash_validate_page(void);//CRC Check
+uint32_t	flash_locate_empty(void);//binary search of page headers
+uint8_t flash_recovery(void);//Recovery Sequence
+uint8_t flash_erase(void);//Erase
+uint8_t flash_read(void);
+uint8_t flash_reset(void);
+uint8_t flash_get_status(void);//Read Status Register
+uint8_t flash_modify_status(void);//Modify Status Register
+uint8_t flash_get_id(void);
+/* Logic To Note
+ * To handle not overwritng crash data i will use CPU to check IMU Samples fo rconsistent abnormality then put SPI into lock state.Actually maybe set a lock flag on the ring bufer so there are no more writes to handle bcklogging
+ * Also will probably need to impement a sliding window integration over the IMU samples to dteremine if its just turbulence or an at=ctual crash
+ */
 #endif /* DEVICES_FLASH_DRIVER_H_ */
 
 #endif /* DEVICES_FLASH_DRIVER_H_ */
