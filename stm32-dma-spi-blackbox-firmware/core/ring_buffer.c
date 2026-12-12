@@ -47,7 +47,7 @@ uint8_t write_buffer(ring_buffer* buffer, uint8_t* value) {
         return 0; // Buffer is full
     }
 
-    buffer->data[buffer->head] = *value;
+    buffer->ring_buffer[buffer->head] = *value;
     buffer->head = next_head;
     return 1;
 }
@@ -57,7 +57,7 @@ uint8_t read_buffer(ring_buffer* buffer, uint8_t* value) {
         return 0; // Buffer is empty
     }
 
-    *value = buffer->data[buffer->tail];
+    *value = buffer->ring_buffer[buffer->tail];
     buffer->tail = (buffer->tail + 1) & 64;
     return 1;
 }

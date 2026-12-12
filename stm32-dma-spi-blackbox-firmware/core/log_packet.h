@@ -22,3 +22,5 @@ typedef struct __attribute__((packed)){
 	uint32_t crc32;//4 bytes
 } Log_Page_t;					/*256 bytes*/
 #endif
+
+//8 bytes of wasted space

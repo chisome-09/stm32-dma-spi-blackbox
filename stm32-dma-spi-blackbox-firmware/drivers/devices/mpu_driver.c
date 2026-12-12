@@ -207,7 +207,11 @@ uint8_t mpu_write_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handl
 
     MPU_CS_LOW();
 
-    if (SPI_RX_DMA(pDMA_RX, pSPIHandle, rx_buf, NULL, 2) != SPI_OK) {
+    uint8_t rx_state = SPI_RX_DMA(pDMA_RX, pSPIHandle, rx_buf, NULL, 2) ;
+    if (rx_state!=SPI_OK){
+    	if(rx_state == SPI_BUSY){
+    		return 0;
+    	}
         MPU_CS_HIGH();
         return 0;
     }
@@ -528,4 +532,38 @@ uint8_t mpu_modify_reg(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Hand
     reg_val |= (uint8_t)((value & mask) << position);
 
     return mpu_write_reg(pSPIHandle, pDMA_TX, pDMA_RX, reg, reg_val);
+}
+
+/**
+ * @brief  Unpacks one 14-byte MPU6500 frame from the byte ring into an IMU_Sample_t
+ *         and pushes it onto the IMU sample ring.
+ * @details Frame layout, all big-endian: bytes 0-5 accel X/Y/Z, bytes 6-7 temperature,
+ *          bytes 8-13 gyro X/Y/Z. Bytes are only consumed when a full frame is available.
+ * @param  data_buffer  Byte ring filled by mpu_read_data().
+ * @param  dest         IMU sample ring that receives the unpacked sample.
+ * @retval 1  One sample was pushed.
+ * @retval 0  Fewer than 14 bytes were available, or the IMU ring was full.
+ */
+uint8_t process_sample(ring_buffer* data_buffer, imu_buffer* dest)
+{
+    uint8_t raw[14];
+    IMU_Sample_t sample;
+
+    if (((data_buffer->head - data_buffer->tail) & 63) < 14) {
+        return 0;
+    }
+
+    for (uint8_t i = 0; i < 14; i++) {
+        read_buffer(data_buffer, &raw[i]);
+    }
+
+    sample.ax   = (int16_t)((raw[0]  << 8) | raw[1]);
+    sample.ay   = (int16_t)((raw[2]  << 8) | raw[3]);
+    sample.az   = (int16_t)((raw[4]  << 8) | raw[5]);
+    sample.temp = (int16_t)((raw[6]  << 8) | raw[7]);
+    sample.gx   = (int16_t)((raw[8]  << 8) | raw[9]);
+    sample.gy   = (int16_t)((raw[10] << 8) | raw[11]);
+    sample.gz   = (int16_t)((raw[12] << 8) | raw[13]);
+
+    return write_imu_buffer(dest, &sample);
 }
