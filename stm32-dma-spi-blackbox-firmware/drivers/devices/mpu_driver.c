@@ -560,10 +560,11 @@ uint8_t process_sample(ring_buffer* data_buffer, imu_buffer* dest)
     sample.ax   = (int16_t)((raw[0]  << 8) | raw[1]);
     sample.ay   = (int16_t)((raw[2]  << 8) | raw[3]);
     sample.az   = (int16_t)((raw[4]  << 8) | raw[5]);
-    sample.temp = (int16_t)((raw[6]  << 8) | raw[7]);
     sample.gx   = (int16_t)((raw[8]  << 8) | raw[9]);
     sample.gy   = (int16_t)((raw[10] << 8) | raw[11]);
     sample.gz   = (int16_t)((raw[12] << 8) | raw[13]);
 
+    sw_push(&g_window,&sample);
+    g_flag = sw_over_thresh(&g_window);
     return write_imu_buffer(dest, &sample);
 }

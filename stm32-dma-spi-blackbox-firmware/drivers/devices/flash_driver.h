@@ -2,6 +2,7 @@
 #define DEVICES_FLASH_DRIVER_H_
 #include <stdint.h>
 
+
 typedef enum {
 	WRITE_ENABLE             = 0x06,
 	VOLATILE_SR_WRITE_ENABLE = 0x50,
@@ -43,7 +44,6 @@ typedef enum {
 	READ_BLOCK_LOCK          = 0x3D
 } Instruction_table_2;
 
-#define
 uint8_t flash_write(void);//takes in page program
 uint8_t flash_validate_page(void);//CRC Check
 uint32_t	flash_locate_empty(void);//binary search of page headers
@@ -60,4 +60,3 @@ uint8_t flash_get_id(void);
  */
 #endif /* DEVICES_FLASH_DRIVER_H_ */
 
-#endif /* DEVICES_FLASH_DRIVER_H_ */

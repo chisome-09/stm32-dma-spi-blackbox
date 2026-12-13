@@ -4,6 +4,7 @@
 #include "log_packet.h"
 #include "spi_driver.h"
 #include "dma.h"
+#include "sliding_window.h"
 
 //MPU Settings Register Map
 typedef enum {
@@ -170,6 +171,9 @@ typedef struct {
 #define MPU_SET_FIELD(val, name)   (((uint8_t)(val) << name##_Pos) & name##_Msk)
 #define MPU_GET_FIELD(reg, name)   (((reg) & name##_Msk) >> name##_Pos)
 
+static sliding_window g_window;
+static volatile uint8_t g_flag;
+
 
 //Driver Functions
 void delay_ms(uint32_t ms);
@@ -184,4 +188,5 @@ uint8_t mpu_signal_reset(void);
 uint8_t mpu_reset(void);
 uint8_t mpu_who_am_i(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
 uint8_t mpu_modify_reg(SPI_Handle_t *pSPIHandle, DMA_Handle_t *pDMA_TX, DMA_Handle_t *pDMA_RX, MPU_General_Reg reg, uint8_t mask, uint8_t position, uint8_t value);
+uint8_t process_sample(ring_buffer* data_buffer, imu_buffer* dest);
 #endif /* DEVICES_MPU_DRIVER_H_ */

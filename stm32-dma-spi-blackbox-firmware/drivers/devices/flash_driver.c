@@ -101,3 +101,4 @@ uint8_t flash_write(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_
 
     return 0;
 }
+
