@@ -15,7 +15,9 @@
 #define FLASH_SECTOR_SIZE  4096U
 #define FLASH_SIZE         0x1000000U   /* 16 MB */
 #define FLASH_MAX_PAYLOAD  (3U + FLASH_PAGE_SIZE)   /* address + one page = 259 */
-#define FLASH_TIMEOUT      100000U                  /* loop iterations, not ms */
+#define FLASH_TIMEOUT      100000U
+#define FLASH_START_ADDR 0x000000U
+#define FLASH_SEQ_NUM	8U/* loop iterations, not ms */
 
 
 /** @brief Opcodes, table 1. */
@@ -62,15 +64,24 @@ typedef enum {
 } Instruction_table_2;
 
 uint8_t flash_write_enable(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
+
 uint8_t flash_write(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
-                    uint8_t opcode, const uint8_t* data, int16_t len);
+                    uint8_t opcode, const uint8_t* data, int16_t len, uint8_t* rx_out);
+
 uint8_t flash_sector_erase(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
                            uint32_t address);
+
 uint8_t flash_wait_ready(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX);
+
+uint8_t flash_read_page(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
+                        Log_Page_t* out, uint32_t address);
+
 uint8_t flash_page_program(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
-                           const Log_Page_t* Log_Page, uint32_t start_address);
+                           flash_buffer* buffer, uint32_t* address);
+
 uint8_t flash_get_id(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
                      uint8_t id[3]);
-uint8_t flash_read_page(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
-                       Log_Page_t* out, uint32_t address);
+
+uint8_t flash_recovery(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
+                       flash_buffer* buffer, uint32_t* start_address, uint32_t* next_seq);
 #endif /* DEVICES_FLASH_DRIVER_H_ */

@@ -8,6 +8,8 @@
 #include <string.h>
 #include "flash_driver.h"
 
+#define FLASH_DMA_POLL_LIMIT  1000000U
+
 _Static_assert(sizeof(Log_Page_t) == FLASH_PAGE_SIZE, "Log_Page_t must be one page");
 _Static_assert(FLASH_MAX_PAYLOAD >= 3 + FLASH_PAGE_SIZE, "need address + full page");
 
@@ -32,6 +34,7 @@ uint8_t flash_write_enable(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
     static uint8_t tx_buf[1] = { WRITE_ENABLE };
     static uint8_t rx_buf[1] = {0};
     static uint8_t busy = 0;
+    static uint32_t polls = 0;
 
     if (!busy) {
         if (pDMA_RX->busy_flag == DMA_BUSY || pDMA_TX->busy_flag == DMA_BUSY) {
@@ -51,6 +54,7 @@ uint8_t flash_write_enable(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
         }
 
         busy = 1;
+        polls = 0;
         return 0;
     }
 
@@ -70,6 +74,10 @@ uint8_t flash_write_enable(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
 
         busy = 0;
         return 1;
+    } else if (++polls >= FLASH_DMA_POLL_LIMIT) {
+        SPI_DMA_Abort(pSPIHandle, pDMA_TX, pDMA_RX);
+        FLASH_CS_HIGH();
+        busy = 0;
     }
 
     return 0;
@@ -80,6 +88,7 @@ uint8_t flash_write_enable(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
  * @param  opcode  Instruction byte.
  * @param  data    Payload, copied when the transfer starts. NULL if len is 0.
  * @param  len     Payload length, up to FLASH_MAX_PAYLOAD.
+ * @param  rx_out  Receives len reply bytes on completion, or NULL.
  * @return 1 when complete, 0 if in progress, not started or invalid.
  */
 uint8_t flash_write(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
@@ -88,6 +97,7 @@ uint8_t flash_write(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_
     static uint8_t tx_buf[1 + FLASH_MAX_PAYLOAD];
     static uint8_t rx_buf[1 + FLASH_MAX_PAYLOAD];
     static uint8_t busy = 0;
+    static uint32_t polls = 0;
 
     if (!busy) {
         if (len < 0 || len > FLASH_MAX_PAYLOAD || (len > 0 && data == NULL)) {
@@ -115,11 +125,7 @@ uint8_t flash_write(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_
         }
 
         busy = 1;
-
-        if(rx_out != NULL){
-        	memcpy(rx_out,&rx_buf[1],len);
-        }
-
+        polls = 0;
         return 0;
     }
 
@@ -137,8 +143,15 @@ uint8_t flash_write(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_
         }
         FLASH_CS_HIGH();
 
+        if (rx_out != NULL) {
+            memcpy(rx_out, &rx_buf[1], len);
+        }
         busy = 0;
         return 1;
+    } else if (++polls >= FLASH_DMA_POLL_LIMIT) {
+        SPI_DMA_Abort(pSPIHandle, pDMA_TX, pDMA_RX);
+        FLASH_CS_HIGH();
+        busy = 0;
     }
 
     return 0;
@@ -154,7 +167,7 @@ uint8_t flash_sector_erase(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
 {
     uint8_t addr[3];
     flash_pack_addr(addr, address);
-    return flash_write(pSPIHandle, pDMA_TX, pDMA_RX, SECTOR_ERASE_4KB, addr, 3);
+    return flash_write(pSPIHandle, pDMA_TX, pDMA_RX, SECTOR_ERASE_4KB, addr, 3, NULL);
 }
 
 /**
@@ -166,6 +179,7 @@ uint8_t flash_wait_ready(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Ha
     static uint8_t tx_buf[2] = { READ_STATUS_REG_1, 0x00 };
     static uint8_t rx_buf[2];
     static uint8_t busy = 0;
+    static uint32_t polls = 0;
 
     if (!busy) {
         if (pDMA_RX->busy_flag == DMA_BUSY || pDMA_TX->busy_flag == DMA_BUSY) {
@@ -185,6 +199,7 @@ uint8_t flash_wait_ready(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Ha
         }
 
         busy = 1;
+        polls = 0;
         return 0;
     }
 
@@ -204,6 +219,10 @@ uint8_t flash_wait_ready(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Ha
 
         busy = 0;
         return (rx_buf[1] & 0x01U) == 0;   /* SR1 BUSY bit */
+    } else if (++polls >= FLASH_DMA_POLL_LIMIT) {
+        SPI_DMA_Abort(pSPIHandle, pDMA_TX, pDMA_RX);
+        FLASH_CS_HIGH();
+        busy = 0;
     }
 
     return 0;
@@ -216,7 +235,7 @@ uint8_t flash_wait_ready(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Ha
  * @return 0 in progress, 1 done, other values are errors from flash_write.
  */
 uint8_t flash_read_page(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
-                       Log_Page_t* out, uint32_t address)
+                        Log_Page_t* out, uint32_t address)
 {
     static uint8_t cmd[3 + FLASH_PAGE_SIZE];   /* address + dummy bytes */
     static uint8_t in[3 + FLASH_PAGE_SIZE];
@@ -297,12 +316,10 @@ uint8_t flash_page_program(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_
         return 0;
     }
 
-
     uint8_t ok = (done == 1) && (memcmp(&check, &page, FLASH_PAGE_SIZE) == 0);
     if (ok) {
         have_page = 0;
     }
-
 
     uint32_t step = (state <= WAIT_ERASE) ? FLASH_SECTOR_SIZE : FLASH_PAGE_SIZE;
 
@@ -321,4 +338,100 @@ uint8_t flash_get_id(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle
 {
     static const uint8_t dummy[3] = {0};
     return flash_write(pSPIHandle, pDMA_TX, pDMA_RX, JEDEC_ID, dummy, 3, id);
+}
+
+/**
+ * @brief  Check whether a page is fully erased.
+ * @param  page  Page contents read from flash.
+ * @return 1 if every byte is 0xFF, else 0.
+ */
+static uint8_t page_is_blank(const Log_Page_t* page){
+	const uint8_t* p = (const uint8_t*)page;
+	for(uint32_t i = 0; i < FLASH_PAGE_SIZE; i++){
+		if(p[i] != 0xFF) return 0;
+	}
+	return 1;
+}
+
+/**
+ * @brief  Find where logging should resume after a reset. Blocks until done.
+ * @param  pSPIHandle     SPI handle for the flash.
+ * @param  pDMA_TX        TX DMA handle.
+ * @param  pDMA_RX        RX DMA handle.
+ * @param  buffer         Unused.
+ * @param  start_address  Receives the resume address, only on success.
+ * @param  next_seq       Receives the next sequence number, only on success.
+ * @return 1 on success, 0 on timeout.
+ */
+uint8_t flash_recovery(SPI_Handle_t* pSPIHandle, DMA_Handle_t* pDMA_TX, DMA_Handle_t* pDMA_RX,
+        flash_buffer* buffer, uint32_t* start_address, uint32_t* next_seq){
+	const uint32_t num_pages = FLASH_SIZE / FLASH_PAGE_SIZE;
+	const uint32_t per_sector = FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE;
+	uint32_t lo = 0;
+	uint32_t hi = num_pages;
+
+	uint32_t ready_timeout = FLASH_TIMEOUT * 100;
+	while(!flash_wait_ready(pSPIHandle,pDMA_TX, pDMA_RX)){
+		if(--ready_timeout == 0) return 0;
+	}
+
+	Log_Page_t first;
+	uint32_t i = 0;
+	while(1){
+		uint32_t timeout = FLASH_TIMEOUT * 100;
+		while(flash_read_page(pSPIHandle,pDMA_TX, pDMA_RX,&first, FLASH_START_ADDR + i*FLASH_PAGE_SIZE) != 1){
+			if(--timeout == 0) return 0;
+		}
+		if(compute_crc(&first,63) == first.crc32){ lo = i + 1; break; }
+		if(page_is_blank(&first)){ lo = hi = i; break; }
+		if(++i == per_sector){ hi = 0; break; }
+	}
+
+	while(lo<hi){
+		uint32_t mid = (hi-lo)/2 + lo;
+		uint32_t probe = mid;
+
+		Log_Page_t out;
+		uint32_t crc;
+		while(1){
+			uint32_t mid_addr = FLASH_START_ADDR + (probe*FLASH_PAGE_SIZE);
+			uint32_t timeout = FLASH_TIMEOUT * 100;
+			while(flash_read_page(pSPIHandle,pDMA_TX, pDMA_RX,&out, mid_addr) != 1){
+				if(--timeout == 0) return 0;
+			}
+			crc = compute_crc(&out,63);
+			if(crc == out.crc32 || page_is_blank(&out) || probe + 1 >= hi) break;
+			probe++;
+		}
+		if(crc == out.crc32 && out.seq_num >= first.seq_num){
+			lo = probe + 1;
+		} else {
+			hi = mid;
+		}
+	}
+
+	while(lo % per_sector){
+		Log_Page_t out;
+		uint32_t timeout = FLASH_TIMEOUT * 100;
+		while(flash_read_page(pSPIHandle,pDMA_TX, pDMA_RX,&out, FLASH_START_ADDR + (lo % num_pages)*FLASH_PAGE_SIZE) != 1){
+			if(--timeout == 0) return 0;
+		}
+		if(page_is_blank(&out)) break;
+		lo++;
+	}
+
+	uint32_t seq = 0;
+	for(uint32_t back = 1; back <= 2 * per_sector; back++){
+		Log_Page_t out;
+		uint32_t page = (lo + num_pages - back) % num_pages;
+		uint32_t timeout = FLASH_TIMEOUT * 100;
+		while(flash_read_page(pSPIHandle,pDMA_TX, pDMA_RX,&out, FLASH_START_ADDR + page*FLASH_PAGE_SIZE) != 1){
+			if(--timeout == 0) return 0;
+		}
+		if(compute_crc(&out,63) == out.crc32){ seq = out.seq_num + 1; break; }
+	}
+
+	*next_seq = seq;
+	*start_address = FLASH_START_ADDR + ((lo % num_pages)*FLASH_PAGE_SIZE);
+	return 1;
 }
